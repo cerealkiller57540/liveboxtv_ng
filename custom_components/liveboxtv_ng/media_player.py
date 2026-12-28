@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
@@ -124,6 +125,21 @@ class LiveboxMediaPlayer(CoordinatorEntity[LiveboxCoordinator], MediaPlayerEntit
     @property
     def is_volume_muted(self) -> bool | None:
         return self._data.muted
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Contexte brut du décodeur, tel que l'API :8080 le renvoie.
+
+        Permet de distinguer en automatisation une chaîne en direct d'une
+        application ou d'un menu, ce que `source` seul ne dit pas.
+        """
+        d = self._data
+        attrs = {
+            "osd_context": d.osd_context,
+            "played_media_type": d.media_type,
+            "epg_id": d.epg_id,
+        }
+        return {k: v for k, v in attrs.items() if v is not None}
 
     # ── commandes (API :8080) ──
     async def async_turn_on(self) -> None:

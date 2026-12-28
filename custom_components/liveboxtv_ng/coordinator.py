@@ -30,6 +30,11 @@ from .upnp import LiveboxUpnp
 _LOGGER = logging.getLogger(__name__)
 
 
+def _clean(value: str | None) -> str | None:
+    """L'API renvoie "NA" pour un champ sans valeur."""
+    return None if value in (None, "", "NA") else value
+
+
 @dataclass
 class LiveboxData:
     """État consolidé d'un décodeur à chaque cycle."""
@@ -88,13 +93,13 @@ class LiveboxCoordinator(DataUpdateCoordinator[LiveboxData]):
 
         data.available = True
         data.powered = info.get("activeStandbyState") == STANDBY_ON
-        data.osd_context = info.get("osdContext")
+        data.osd_context = _clean(info.get("osdContext"))
         data.mac_address = info.get("macAddress")
         data.friendly_name = info.get("friendlyName")
         data.wol_support = info.get("wolSupport") == "1"
-        data.media_type = info.get("playedMediaType")
+        data.media_type = _clean(info.get("playedMediaType"))
         data.media_state = info.get("playedMediaState")
-        epg_id = info.get("playedMediaId") or None
+        epg_id = _clean(info.get("playedMediaId"))
         data.epg_id = epg_id
 
         # EPG dynamique (chaînes + programme courant), best-effort
