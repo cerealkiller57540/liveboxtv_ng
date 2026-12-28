@@ -98,7 +98,8 @@ class LiveboxCoordinator(DataUpdateCoordinator[LiveboxData]):
         data.friendly_name = info.get("friendlyName")
         data.wol_support = info.get("wolSupport") == "1"
         data.media_type = _clean(info.get("playedMediaType"))
-        data.media_state = info.get("playedMediaState")
+        # l'API renvoie l'état en majuscules ("PLAY")
+        data.media_state = (_clean(info.get("playedMediaState")) or "").lower() or None
         epg_id = _clean(info.get("playedMediaId"))
         data.epg_id = epg_id
 
