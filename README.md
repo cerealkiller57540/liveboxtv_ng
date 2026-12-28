@@ -17,7 +17,8 @@ historique [AkA57/liveboxtvuhd](https://github.com/AkA57/liveboxtvuhd) — voir
   dans le code → suit l'évolution du bouquet).
 - 🎬 **EPG enrichi** : programme en cours (titre, image) sur la chaîne regardée.
 - 🔊 **Volume / mute réels** via UPnP `RenderingControl` (MediaRenderer du décodeur).
-- ▶️ **État de lecture** via UPnP `AVTransport`.
+- ▶️ **État de lecture** du direct (voir [Limites](#️-limites) pour la pause et les applications).
+- 🏷️ **Contexte du décodeur** en attribut : direct, accueil, Netflix, Media Center…
 - 📺 **Zapping** (sélection de source), **télécommande** (entité `remote`, toutes les touches).
 - 💤 **Robuste à la veille / coupure** : si le décodeur est éteint au démarrage de HA,
   l'entité devient simplement `unavailable` (jamais perdue) et revient seule au réveil.
@@ -68,7 +69,50 @@ Touches disponibles pour `remote.send_command` : `POWER`, `0`–`9`, `CH+`/`CH-`
 `VOL+`/`VOL-`, `MUTE`, `UP`/`DOWN`/`LEFT`/`RIGHT`/`OK`, `BACK`, `MENU`, `PLAY/PAUSE`,
 `FFWD`/`FBWD`, `REC`, `VOD`, `GUIDE`.
 
+### Attributs du `media_player`
+
+| Attribut | Contenu |
+|---|---|
+| `osd_context` | Ce que le décodeur affiche, valeur brute de l'API |
+| `played_media_type` | Type de média, `LIVE` pour une chaîne en direct |
+| `epg_id` | Identifiant EPG de la chaîne en cours |
+
+Un attribut sans valeur n'est pas publié.
+
+Valeurs de `osd_context` relevées sur un décodeur TV UHD (liste non exhaustive, la casse compte) :
+
+| Valeur | À l'écran |
+|---|---|
+| `LIVE` | Chaîne en direct |
+| `HOMEPAGE` | Accueil |
+| `netflix` | Netflix |
+| `RMCPLUS` | Replay ouvert dans l'application RMC |
+| `DIGITAL_HOME` | Media Center (fichier lu depuis un serveur DLNA) |
+| `MAIN_PROCESS` | Veille |
+
+Exemple, tamiser la lumière à l'ouverture de Netflix :
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: media_player.decodeur_tv
+    attribute: osd_context
+    to: "netflix"
+actions:
+  - action: light.turn_on
+    target:
+      entity_id: light.salon
+    data:
+      brightness_pct: 20
+```
+
 ## ⚠️ Limites
+
+- **Pause du direct non détectée** : le décodeur continue d'annoncer `PLAY`, l'entité reste
+  donc à `playing`.
+- **Applications, replay et Media Center** : le décodeur n'annonce ni lecture, ni pause, ni titre.
+  L'entité est à `on` et seul `osd_context` indique ce qui est ouvert.
+- **Lecture et pause envoient la même touche** (`PLAY/PAUSE`), qui bascule de l'une à l'autre.
 
 - Le décodeur ne liste pas ses chaînes via l'API locale : la liste vient de l'EPG Orange
   (France). Hors France, un mapping de secours minimal est utilisé.
