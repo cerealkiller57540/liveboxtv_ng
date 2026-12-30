@@ -131,6 +131,9 @@ actions:
   la liste des chaînes et le programme en cours peuvent manquer.
 - L'API `remoteControl` n'expose pas de réglage de volume fin : le volume/mute « réels »
   passent par l'UPnP, le step volume passe par les touches télécommande.
+- **Volume changé à la télécommande** : il apparaît dans Home Assistant au cycle suivant (10 s). Le
+  décodeur ne le met à jour qu'après une écriture UPnP ; l'intégration réécrit donc à chaque cycle
+  l'état de la sourdine, sans le modifier.
 
 ## 🔄 Passer de la 0.1.0 à la 1.0.0
 
