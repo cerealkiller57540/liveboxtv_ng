@@ -34,16 +34,16 @@ class LiveboxEntity(CoordinatorEntity[LiveboxCoordinator]):
     def __init__(self, coordinator: LiveboxCoordinator) -> None:
         super().__init__(coordinator)
         data = coordinator.data
+        connections = set()
+        if data.mac_address:
+            connections.add((CONNECTION_NETWORK_MAC, data.mac_address))
         self._attr_device_info = DeviceInfo(
+            connections=connections,
             identifiers={(DOMAIN, coordinator.unique_id)},
             name=data.friendly_name or coordinator.config_entry.title or DEFAULT_NAME,
             manufacturer="Orange / SoftAtHome",
             model="Décodeur TV UHD",
         )
-        if data.mac_address:
-            self._attr_device_info["connections"] = {
-                (CONNECTION_NETWORK_MAC, data.mac_address)
-            }
 
     @property
     def available(self) -> bool:
