@@ -118,6 +118,9 @@ actions:
 
 ## ⚠️ Limites
 
+- **Veille prolongée** : un décodeur peut quitter le réseau quelques minutes après sa mise en veille
+  (5 minutes relevées sur un WHD94). L'entité passe alors à `unavailable` et Home Assistant ne peut
+  plus l'allumer : il faut la télécommande. Un essai de Wake-on-LAN n'a pas réveillé ce décodeur.
 - **Pause du direct non détectée** : le décodeur continue d'annoncer `PLAY`, l'entité reste
   donc à `playing`.
 - **Applications, replay et Media Center** : le décodeur n'annonce ni lecture, ni pause, ni titre.
