@@ -1,30 +1,28 @@
-# Crédits & inspirations
+# Crédits et sources
 
-Cette intégration **Orange Livebox TV UHD** (refonte moderne : config_flow + DataUpdateCoordinator
-+ EPG dynamique + couche UPnP) s'inspire et reprend des éléments de plusieurs projets antérieurs.
-Merci à leurs auteurs.
+## Projets qui ont précédé celui-ci
 
-## Source principale
-- **[AkA57/liveboxtvuhd](https://github.com/AkA57/liveboxtvuhd)** — l'intégration custom d'origine
-  (platform YAML, media_player + remote). On en a repris :
-  - l'API locale `remoteControl` du décodeur (`http://<ip>:8080/remoteControl/cmd?operation=...`),
-  - les **codes touches** de la télécommande (`KEYS` dans `const.py`),
-  - l'URL de l'**EPG Orange** woopic (`epg.py`) et le mapping des chaînes (`channels_fallback.py`).
+- **[AkA57/liveboxtvuhd](https://github.com/AkA57/liveboxtvuhd)** : intégration Home Assistant pour
+  les mêmes décodeurs. Elle a fait connaître l'API locale `remoteControl` et la grille d'Orange.
+  Les versions de Livebox TV NG antérieures à la 1.0.0 en reprenaient les codes de touches et la
+  table des chaînes. Ces parties ont été réécrites à partir des sources ci-dessous.
+- **[Rapace29/DecodeurTVUHD](https://github.com/Rapace29/DecodeurTVUHD)** : pilotage du décodeur TV UHD.
+- **[codding-nepale](https://github.com/codding-nepale)** : attributs `osd_context`,
+  `played_media_type` et `epg_id`.
 
-## Autres projets de référence (décodeur TV Orange)
-- **[Rapace29/DecodeurTVUHD](https://github.com/Rapace29/DecodeurTVUHD)** — pilotage du décodeur TV UHD.
-- Projets historiques « liveboxplaytv » de la communauté Home Assistant.
+## D'où viennent les données
+
+| Élément | Source |
+|---|---|
+| Codes de touches | noyau Linux, `include/uapi/linux/input-event-codes.h` |
+| Noms et numéros des chaînes | annuaire en ligne d'Orange, lu à l'exécution |
+| Programmes | grille en ligne d'Orange, lue à l'exécution |
+| Volume, sourdine, transport | description UPnP publiée par le décodeur |
+| États du décodeur | réponses relevées sur un WHD94 |
+
+Le « TV » du logo utilise la police Permanent Marker (Apache 2.0). Le logo Orange appartient à Orange.
 
 ## À ne pas confondre
-- **[Cyr-ius/hass-livebox-component](https://github.com/Cyr-ius/hass-livebox-component)** concerne la
-  **Livebox routeur** (réseau, WiFi, devices), PAS le décodeur TV. Projet distinct.
 
-## Ce que cette refonte apporte en propre
-- **config_flow** (setup par l'UI) + **découverte SSDP & DHCP** multi-décodeurs → fini le YAML, plus
-  de perte de l'intégration si HA redémarre avec le décodeur en veille (cause du fork), et l'IP est
-  suivie automatiquement même en DHCP non réservé.
-- **DataUpdateCoordinator** async (vs requests synchrone).
-- **Liste des chaînes dynamique** depuis l'API EPG Orange (vs liste figée dans le code).
-- **Couche UPnP** (MediaRenderer `:42300`) : volume/mute réels (RenderingControl) + transport (AVTransport).
-
-Décodeur cible validé : modèle **WHD94** (SoftAtHome), firmware UPnP 1.7.19.
+**[Cyr-ius/hass-livebox-component](https://github.com/Cyr-ius/hass-livebox-component)** concerne la
+Livebox elle-même (réseau, Wi-Fi), pas le décodeur TV.

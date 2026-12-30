@@ -1,0 +1,55 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Livebox TV NG",
+        "description": "Manually add an Orange TV box by its IP address.",
+        "data": {
+          "host": "TV box IP address",
+          "port": "Local API port",
+          "name": "Name (optional)"
+        }
+      },
+      "reconfigure": {
+        "title": "Change the TV box address",
+        "data": {
+          "host": "TV box IP address",
+          "port": "Local API port"
+        }
+      },
+      "discovery_confirm": {
+        "title": "TV box discovered",
+        "description": "Add the TV box \"{name}\" ({host})?"
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to reach the TV box. Check that it is plugged in and connected to the network."
+    },
+    "abort": {
+      "already_configured": "This TV box is already configured.",
+      "already_in_progress": "This TV box is already being added.",
+      "cannot_connect": "Unable to reach the TV box. Check that it is plugged in and connected to the network.",
+      "reconfigure_successful": "The TV box address has been updated.",
+      "wrong_device": "This address belongs to another TV box."
+    }
+  },
+  "entity": {
+    "remote": {
+      "remote": {
+        "name": "Remote"
+      }
+    }
+  },
+  "exceptions": {
+    "command_failed": {
+      "message": "The TV box did not run the command: {error}"
+    },
+    "unknown_key": {
+      "message": "Unknown key: {keys}. Available keys: {available}"
+    },
+    "unknown_channel": {
+      "message": "Unknown channel: {channel}"
+    }
+  }
+}

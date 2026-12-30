@@ -1,20 +1,27 @@
-# Orange Livebox TV UHD — intégration Home Assistant
+<p align="center">
+  <img src="custom_components/liveboxtv_ng/brand/logo.png" alt="Livebox TV NG" width="200">
+</p>
 
-Intégration **Home Assistant** moderne pour les décodeurs **Orange Livebox TV UHD**
-(modèle WHD94 / SoftAtHome et compatibles), pilotés via leur API locale `remoteControl`
-et leur **MediaRenderer UPnP**.
+# Livebox TV NG
 
-Refonte complète (config flow, coordinator async, EPG dynamique, UPnP) de l'intégration
-historique [AkA57/liveboxtvuhd](https://github.com/AkA57/liveboxtvuhd) — voir
-[CREDITS](custom_components/liveboxtv_ng/CREDITS.md).
+Intégration **Home Assistant** pour les décodeurs **TV UHD d'Orange** (France), pilotés par
+leur API locale `remoteControl` et leur **MediaRenderer UPnP**. Développée et essayée sur le
+modèle **WHD94** (SoftAtHome).
+
+> **In English** — Home Assistant integration for Orange (France) TV UHD set-top boxes: power,
+> channels, volume, remote keys and current programme. Everything is set up from the UI, which
+> is available in English and French. Channel names and programmes come from Orange France's
+> online services.
+
+Projet personnel, sans lien avec Orange. Orange et Livebox sont des marques de leur propriétaire.
 
 ## ✨ Fonctionnalités
 
 - 🔌 **Configuration par l'interface** (config flow) — plus de YAML.
 - 🔎 **Découverte automatique** des décodeurs sur le réseau (**SSDP** *et* **DHCP**).
 - 🧭 **Multi-décodeurs** : gère plusieurs box (salon, chambre…) sans conflit.
-- 📡 **Liste des chaînes dynamique** depuis l'EPG officiel Orange (pas de liste figée
-  dans le code → suit l'évolution du bouquet).
+- 📡 **Liste des chaînes d'Orange** : noms officiels, dans l'ordre du bouquet, sans liste figée
+  dans le code.
 - 🎬 **EPG enrichi** : programme en cours (titre, image) sur la chaîne regardée.
 - 🔊 **Volume / mute réels** via UPnP `RenderingControl` (MediaRenderer du décodeur).
 - ▶️ **État de lecture** du direct (voir [Limites](#️-limites) pour la pause et les applications).
@@ -22,18 +29,19 @@ historique [AkA57/liveboxtvuhd](https://github.com/AkA57/liveboxtvuhd) — voir
 - 📺 **Zapping** (sélection de source), **télécommande** (entité `remote`, toutes les touches).
 - 💤 **Robuste à la veille / coupure** : si le décodeur est éteint au démarrage de HA,
   l'entité devient simplement `unavailable` (jamais perdue) et revient seule au réveil.
+- 🩺 **Diagnostics** téléchargeables, adresses et identifiants masqués.
 - 🌐 **IP non réservée gérée** : l'identité repose sur l'adresse MAC ; un changement d'IP
   (DHCP) est suivi automatiquement via SSDP/DHCP.
 
 ## 📦 Installation
 
-### Installation via HACS
+### Installation via Marketplace (ex-HACS)
 
-1. Ajouter ce dépôt comme **dépôt personnalisé** dans HACS :
+1. Ajouter ce dépôt comme **dépôt personnalisé** :
 
 [![Ajouter le dépôt](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=cerealkiller57540&repository=liveboxtv_ng&category=Integration)
 
-2. Installer l'intégration **Orange Livebox TV UHD** via HACS.
+2. Installer l'intégration **Livebox TV NG**. Home Assistant 2026.3 ou plus récent est requis.
 3. Redémarrer Home Assistant.
 4. Configurer l'intégration (généralement le décodeur est déjà **découvert** automatiquement) :
 
@@ -53,7 +61,8 @@ historique [AkA57/liveboxtvuhd](https://github.com/AkA57/liveboxtvuhd) — voir
 
 - En général, le décodeur est **découvert automatiquement** (SSDP/DHCP) : il apparaît dans
   **Paramètres → Appareils et services**, il suffit de confirmer.
-- Sinon : **Ajouter une intégration → Orange Livebox TV UHD**, et saisir l'IP du décodeur.
+- Sinon : **Ajouter une intégration → Livebox TV NG**, et saisir l'IP du décodeur.
+- Pour corriger l'adresse d'un décodeur déjà ajouté : menu **⋮ → Reconfigurer**.
 
 > Prérequis : l'UPnP doit être actif sur la Livebox (Configuration avancée → Réseau → UPnP),
 > ce qui est le cas par défaut.
@@ -67,7 +76,8 @@ historique [AkA57/liveboxtvuhd](https://github.com/AkA57/liveboxtvuhd) — voir
 
 Touches disponibles pour `remote.send_command` : `POWER`, `0`–`9`, `CH+`/`CH-`,
 `VOL+`/`VOL-`, `MUTE`, `UP`/`DOWN`/`LEFT`/`RIGHT`/`OK`, `BACK`, `MENU`, `PLAY/PAUSE`,
-`FFWD`/`FBWD`, `REC`, `VOD`, `GUIDE`.
+`FFWD`/`FBWD`, `REC`, `VOD`, `GUIDE`. Une touche ou une chaîne inconnue donne une erreur,
+et rien n'est envoyé au décodeur.
 
 ### Attributs du `media_player`
 
@@ -113,9 +123,9 @@ actions:
 - **Applications, replay et Media Center** : le décodeur n'annonce ni lecture, ni pause, ni titre.
   L'entité est à `on` et seul `osd_context` indique ce qui est ouvert.
 - **Lecture et pause envoient la même touche** (`PLAY/PAUSE`), qui bascule de l'une à l'autre.
-
-- Le décodeur ne liste pas ses chaînes via l'API locale : la liste vient de l'EPG Orange
-  (France). Hors France, un mapping de secours minimal est utilisé.
+- Le décodeur ne liste pas ses chaînes via l'API locale : la liste vient des services en
+  ligne d'Orange France. Sans Internet, la télécommande et le volume continuent de marcher, mais
+  la liste des chaînes et le programme en cours peuvent manquer.
 - L'API `remoteControl` n'expose pas de réglage de volume fin : le volume/mute « réels »
   passent par l'UPnP, le step volume passe par les touches télécommande.
 
@@ -125,5 +135,6 @@ MIT — voir [LICENSE](LICENSE).
 
 ## 🙏 Crédits
 
-Basé sur le travail de [AkA57](https://github.com/AkA57/liveboxtvuhd) et d'autres projets
-de la communauté — détails dans [CREDITS](custom_components/liveboxtv_ng/CREDITS.md).
+[AkA57/liveboxtvuhd](https://github.com/AkA57/liveboxtvuhd) a ouvert la voie, et existe toujours :
+c'est une autre intégration pour les mêmes décodeurs. Détails dans
+[CREDITS](custom_components/liveboxtv_ng/CREDITS.md).

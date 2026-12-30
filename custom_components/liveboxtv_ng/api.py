@@ -1,79 +1,63 @@
-"""Client asynchrone pour l'API remoteControl (port 8080) du décodeur Livebox TV UHD."""
+"""Client asynchrone de l'API remoteControl (port 8080) du décodeur."""
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 import aiohttp
 
-from .const import (
-    HTTP_TIMEOUT,
-    OPERATION_CHANNEL_CHANGE,
-    OPERATION_INFORMATION,
-    OPERATION_KEYPRESS,
-    KEYS,
-)
+from .const import HTTP_TIMEOUT, KEYS, Operation
 
-_LOGGER = logging.getLogger(__name__)
+# Le décodeur attend un identifiant de chaîne sur 10 caractères, complété par des "*"
+EPG_ID_WIDTH = 10
 
 
-class LiveboxApiError(Exception):
+class LiveboxError(Exception):
+    """Erreur de base de l'intégration."""
+
+
+class LiveboxApiError(LiveboxError):
     """Erreur de communication avec le décodeur."""
 
 
 class LiveboxTvApi:
-    """Accès async à l'API remoteControl locale du décodeur (HTTP :8080)."""
+    """Accès à l'API locale d'un décodeur."""
 
-    def __init__(
-        self,
-        session: aiohttp.ClientSession,
-        host: str,
-        port: int,
-        country: str = "france",
-    ) -> None:
+    def __init__(self, session: aiohttp.ClientSession, host: str, port: int) -> None:
         self._session = session
-        self.host = host
-        self.port = port
-        self.country = country
+        self._url = f"http://{host}:{port}/remoteControl/cmd"
+        self._timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT)
 
-    @property
-    def base_url(self) -> str:
-        return f"http://{self.host}:{self.port}/remoteControl/cmd"
-
-    async def _request(self, operation: str, params: dict[str, Any] | None = None) -> dict | None:
-        """Appel GET à l'API remoteControl. Renvoie le JSON ou lève LiveboxApiError."""
-        query: dict[str, Any] = {"operation": operation}
-        if params:
-            query.update(params)
+    async def _call(self, operation: Operation, **params: str | int) -> dict[str, Any]:
+        """Exécute une opération et renvoie le bloc `result` de la réponse."""
+        query = {"operation": operation.value, **params}
         try:
             async with self._session.get(
-                self.base_url,
-                params=query,
-                timeout=aiohttp.ClientTimeout(total=HTTP_TIMEOUT),
-            ) as resp:
-                resp.raise_for_status()
-                return await resp.json(content_type=None)
-        except (aiohttp.ClientError, TimeoutError) as err:
-            raise LiveboxApiError(f"{self.host}: {err}") from err
+                self._url, params=query, timeout=self._timeout, raise_for_status=True
+            ) as response:
+                # le type MIME annoncé par le décodeur n'est pas fiable
+                payload = await response.json(content_type=None)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise LiveboxApiError(f"{self._url}: {err!r}") from err
+        result = payload.get("result") if isinstance(payload, dict) else None
+        if not isinstance(result, dict):
+            raise LiveboxApiError(f"{self._url}: réponse inattendue")
+        return result
 
     async def async_get_information(self) -> dict[str, Any]:
-        """operation=10 : état complet du décodeur (osdContext, média, mac, standby…)."""
-        data = await self._request(OPERATION_INFORMATION)
-        if not data:
-            raise LiveboxApiError("réponse vide")
+        """État du décodeur : veille, contexte affiché, média, adresse MAC…"""
+        status = (await self._call(Operation.STATUS)).get("data")
+        if not isinstance(status, dict):
+            raise LiveboxApiError(f"{self._url}: état absent de la réponse")
+        return status
+
+    async def async_press_key(self, key: str) -> None:
+        """Appui bref sur une touche de la télécommande (noms dans KEYS)."""
         try:
-            return data["result"]["data"]
-        except (KeyError, TypeError) as err:
-            raise LiveboxApiError(f"format inattendu: {err}") from err
+            code = KEYS[key.upper()]
+        except KeyError:
+            raise LiveboxApiError(f"touche inconnue : {key}") from None
+        await self._call(Operation.KEY, key=code, mode=0)
 
-    async def async_press_key(self, key: str, mode: int = 0) -> None:
-        """Envoie une touche télécommande (mode 0=press)."""
-        code = KEYS.get(key.upper())
-        if code is None:
-            raise LiveboxApiError(f"touche inconnue: {key}")
-        await self._request(OPERATION_KEYPRESS, {"key": code, "mode": mode})
-
-    async def async_set_channel_by_epg_id(self, epg_id: int | str) -> None:
-        """Change de chaîne par EPG ID (padding '*' à 10 chars, comme l'API officielle)."""
-        epg_id_str = str(epg_id).rjust(10, "*")
-        await self._request(OPERATION_CHANNEL_CHANGE, {"epg_id": epg_id_str, "uui": "1"})
+    async def async_tune(self, epg_id: str) -> None:
+        """Affiche la chaîne dont l'identifiant EPG est donné."""
+        await self._call(Operation.TUNE, epg_id=f"{epg_id:*>{EPG_ID_WIDTH}}", uui=1)

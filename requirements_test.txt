@@ -1,0 +1,4 @@
+pytest-homeassistant-custom-component==0.13.375
+async-upnp-client>=0.36.0
+ruff
+habluetooth==7.1.2

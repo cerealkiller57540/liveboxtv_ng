@@ -1,149 +1,210 @@
-"""Récupération dynamique des chaînes + EPG depuis l'API Orange (woopic).
+"""Chaînes et programmes, lus dans les services en ligne d'Orange (France).
 
-Évite de figer la liste des chaînes dans le code : elle est reconstruite à la volée
-depuis l'API officielle Orange, donc suit l'évolution du bouquet. Le mapping de noms
-(channels_fallback) ne sert qu'à l'affichage propre / au repli hors-ligne.
+Deux sources complémentaires, reliées par l'identifiant EPG de la chaîne :
+- l'annuaire des chaînes donne les noms officiels et les numéros ; il change rarement ;
+- la grille donne les programmes du moment et les chaînes réellement proposées.
 
-URL EPG woopic + en-têtes repris de AkA57/liveboxtvuhd
-(https://github.com/AkA57/liveboxtvuhd — cf CREDITS.md).
+Chacune peut manquer sans bloquer l'autre, et la dernière version reçue est conservée.
 """
 from __future__ import annotations
 
+import asyncio
+from dataclasses import dataclass
 import logging
-import re
 import time
 from typing import Any
 
 import aiohttp
 
-from .channels_fallback import CHANNEL_NAMES
-
 _LOGGER = logging.getLogger(__name__)
 
-EPG_URLS = {
-    "france": "https://rp-ott-mediation-tv.woopic.com/api-gw/live/v3/applications/STB4PC/programs",
-}
-EPG_MCO = {"france": "OFR"}
-EPG_UA = "Opera/9.80 (Linux i686; U; fr) Presto/2.10.287 Version/12.00 ; SC/IHD92 STB"
+_BASE_URL = "https://rp-ott-mediation-tv.woopic.com/api-gw"
+DIRECTORY_URL = f"{_BASE_URL}/pds/v1/live/ew"
+DIRECTORY_PARAMS = {"everywherePopulation": "OTT_Metro"}
+GRID_URL = f"{_BASE_URL}/live/v3/applications/STB4PC/programs"
+GRID_PARAMS = {"mco": "OFR"}
 
-CACHE_TTL = 300  # s : on ne re-télécharge l'EPG qu'au plus toutes les 5 min
+DIRECTORY_TTL = 24 * 3600
+GRID_TTL = 5 * 60
+RETRY_DELAY = 60  # après un échec, pour ne pas solliciter Orange à chaque cycle
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10)
+# Le serveur coupe la connexion si l'en-tête contient "aiohttp", comme celui de
+# la session de Home Assistant.
+HEADERS = {"User-Agent": "HomeAssistant liveboxtv_ng"}
+
+# réseau, ou réponse dont le format a changé
+_FETCH_ERRORS = (
+    aiohttp.ClientError,
+    TimeoutError,
+    ValueError,
+    KeyError,
+    TypeError,
+    AttributeError,
+)
+
+_LAST = 99999  # rang d'une chaîne sans numéro
 
 
-def _pretty_name(epg_id: str, external_id: str | None) -> str:
-    """Nom d'affichage : mapping connu, sinon dérivé de l'externalId (livetv_tf1_ctv -> TF1)."""
-    if epg_id in CHANNEL_NAMES:
-        return CHANNEL_NAMES[epg_id]
-    if external_id:
-        m = re.match(r"livetv_(.+?)_[a-z]+$", external_id)
-        token = m.group(1) if m else external_id
-        return token.replace("_", " ").upper()
-    return f"CH {epg_id}"
+@dataclass(frozen=True, slots=True)
+class Channel:
+    """Une chaîne et sa place dans le bouquet."""
+
+    epg_id: str
+    name: str
+    number: int = _LAST
+
+
+def parse_directory(payload: Any) -> dict[str, Channel]:
+    """Annuaire des chaînes, indexé par identifiant EPG."""
+    channels: dict[str, Channel] = {}
+    for item in payload["channels"]:
+        if item.get("idEPG") and item.get("name"):
+            epg_id = str(item["idEPG"])
+            channels[epg_id] = Channel(
+                epg_id, item["name"].strip(), item.get("displayOrder") or _LAST
+            )
+    if not channels:
+        raise ValueError("annuaire des chaînes vide")
+    return channels
+
+
+def parse_grid(payload: Any) -> dict[str, list[dict[str, Any]]]:
+    """Programmes regroupés par identifiant EPG de chaîne."""
+    grid: dict[str, list[dict[str, Any]]] = {}
+    for program in payload:
+        if channel_id := program.get("channelId"):
+            grid.setdefault(str(channel_id), []).append(program)
+    if not grid:
+        raise ValueError("grille des programmes vide")
+    return grid
+
+
+def _name_from_external_id(external_id: str | None, epg_id: str) -> str:
+    """Nom lisible d'une chaîne absente de l'annuaire (livetv_tf1_ctv -> TF1)."""
+    words = (external_id or "").removeprefix("livetv_").split("_")
+    if len(words) > 1:
+        words.pop()  # suffixe technique
+    return " ".join(words).strip().upper() or f"CH {epg_id}"
 
 
 class OrangeEpg:
-    """Charge la grille EPG Orange et en extrait la liste des chaînes + le programme courant."""
+    """Garde en mémoire l'annuaire et la grille, et répond aux questions des entités."""
 
-    def __init__(self, session: aiohttp.ClientSession, country: str = "france") -> None:
+    def __init__(self, session: aiohttp.ClientSession) -> None:
         self._session = session
-        self.country = country if country in EPG_URLS else "france"
-        self._raw: list[dict[str, Any]] = []
-        self._fetched_at: float = 0.0
-        # epg_id -> dict(name, zap, external_id)
-        self._channels: dict[str, dict[str, Any]] = {}
+        self._directory: dict[str, Channel] = {}
+        self._grid: dict[str, list[dict[str, Any]]] = {}
+        # -inf : l'horloge monotone peut démarrer à 0
+        self._directory_due = float("-inf")
+        self._grid_due = float("-inf")
+        self._lock = asyncio.Lock()
+        self._channels: dict[str, Channel] = {}
+        self._failing: set[str] = set()
 
-    async def async_refresh(self, force: bool = False) -> None:
-        """Télécharge l'EPG si le cache a expiré."""
-        if not force and (time.monotonic() - self._fetched_at) < CACHE_TTL and self._channels:
-            return
-        url = EPG_URLS[self.country]
-        params = {"mco": EPG_MCO.get(self.country, "OFR")}
+    async def async_refresh(self) -> None:
+        """Recharge ce qui est périmé."""
+        # un seul téléchargement à la fois : les décodeurs partagent cet objet
+        async with self._lock:
+            now = time.monotonic()
+            jobs = []
+            if now >= self._directory_due:
+                jobs.append(self._async_load_directory())
+            if now >= self._grid_due:
+                jobs.append(self._async_load_grid())
+            if jobs:
+                await asyncio.gather(*jobs)
+                self._channels = self._merge()
+
+    @property
+    def stale(self) -> bool:
+        """Vrai si l'annuaire ou la grille est à recharger."""
+        return time.monotonic() >= min(self._directory_due, self._grid_due)
+
+    @property
+    def loaded(self) -> bool:
+        """Vrai si une liste de chaînes est disponible."""
+        return bool(self._channels)
+
+    async def _async_fetch(self, url: str, params: dict[str, str]) -> Any:
+        async with self._session.get(
+            url,
+            params=params,
+            headers=HEADERS,
+            timeout=REQUEST_TIMEOUT,
+            raise_for_status=True,
+        ) as response:
+            return await response.json(content_type=None)
+
+    def _log_failure(self, what: str, err: Exception) -> None:
+        """Signale une panne une seule fois, jusqu'au prochain succès."""
+        level = logging.DEBUG if what in self._failing else logging.WARNING
+        self._failing.add(what)
+        _LOGGER.log(level, "%s d'Orange indisponible : %r", what, err)
+
+    async def _async_load_directory(self) -> None:
+        delay = RETRY_DELAY
         try:
-            async with self._session.get(
-                url,
-                params=params,
-                headers={"User-Agent": EPG_UA},
-                timeout=aiohttp.ClientTimeout(total=10),
-            ) as resp:
-                resp.raise_for_status()
-                data = await resp.json(content_type=None)
-        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
-            _LOGGER.debug("EPG Orange injoignable (%s) — repli sur le mapping local", err)
-            if not self._channels:
-                self._build_from_fallback()
-            return
+            self._directory = parse_directory(
+                await self._async_fetch(DIRECTORY_URL, DIRECTORY_PARAMS)
+            )
+            delay = DIRECTORY_TTL
+            self._failing.discard("Annuaire")
+        except _FETCH_ERRORS as err:
+            self._log_failure("Annuaire", err)
+        self._directory_due = time.monotonic() + delay
 
-        programs = data if isinstance(data, list) else data.get("programs", [])
-        self._raw = programs
-        self._fetched_at = time.monotonic()
-        self._build_channels()
+    async def _async_load_grid(self) -> None:
+        delay = RETRY_DELAY
+        try:
+            self._grid = parse_grid(await self._async_fetch(GRID_URL, GRID_PARAMS))
+            delay = GRID_TTL
+            self._failing.discard("Grille")
+        except _FETCH_ERRORS as err:
+            self._log_failure("Grille", err)
+        self._grid_due = time.monotonic() + delay
 
-    def _build_channels(self) -> None:
-        chans: dict[str, dict[str, Any]] = {}
-        for p in self._raw:
-            cid = str(p.get("channelId", ""))
-            if not cid or cid == "-1":
-                continue
-            if cid not in chans:
-                chans[cid] = {
-                    "epg_id": cid,
-                    "zap": p.get("channelZappingNumber", 9999),
-                    "external_id": p.get("externalId"),
-                    "name": _pretty_name(cid, p.get("externalId")),
-                }
-        if chans:
-            self._channels = chans
-        elif not self._channels:
-            self._build_from_fallback()
+    def _merge(self) -> dict[str, Channel]:
+        """Chaînes proposées : celles de la grille, ou l'annuaire si elle manque."""
+        if not self._grid:
+            return dict(self._directory)
+        merged: dict[str, Channel] = {}
+        for epg_id, programs in self._grid.items():
+            first = programs[0]
+            merged[epg_id] = self._directory.get(epg_id) or Channel(
+                epg_id,
+                _name_from_external_id(first.get("externalId"), epg_id),
+                first.get("channelZappingNumber") or _LAST,
+            )
+        return merged
 
-    def _build_from_fallback(self) -> None:
-        self._channels = {
-            cid: {"epg_id": cid, "zap": i, "external_id": None, "name": name}
-            for i, (cid, name) in enumerate(CHANNEL_NAMES.items())
-            if cid != "-1"
-        }
-
-    # ── accès ──
     def source_list(self) -> list[str]:
-        return [c["name"] for c in sorted(self._channels.values(), key=lambda c: c["zap"])]
+        """Noms des chaînes, dans l'ordre du bouquet."""
+        ordered = sorted(self._channels.values(), key=lambda channel: channel.number)
+        return [channel.name for channel in ordered]
 
-    def name_from_epg_id(self, epg_id: str | int | None) -> str | None:
-        if epg_id is None:
-            return None
-        c = self._channels.get(str(epg_id))
-        if c:
-            return c["name"]
-        # repli mapping statique
-        return CHANNEL_NAMES.get(str(epg_id))
+    def name_from_epg_id(self, epg_id: str) -> str | None:
+        """Nom d'une chaîne, même si elle n'a pas de programme dans la grille."""
+        channel = self._channels.get(epg_id) or self._directory.get(epg_id)
+        return channel.name if channel else None
 
     def epg_id_from_name(self, name: str) -> str | None:
-        for cid, c in self._channels.items():
-            if c["name"] == name:
-                return cid
+        """Identifiant EPG d'une chaîne, sans tenir compte de la casse."""
+        wanted = name.strip().casefold()
+        for channels in (self._channels, self._directory):
+            for channel in channels.values():
+                if channel.name.casefold() == wanted:
+                    return channel.epg_id
         return None
 
-    def current_program(self, epg_id: str | int | None) -> dict[str, Any] | None:
-        """Programme en cours sur une chaîne (titre, image, durée, position)."""
-        if epg_id is None:
-            return None
+    def current_program(self, epg_id: str) -> dict[str, Any] | None:
+        """Titre et image du programme en cours sur une chaîne."""
         now = time.time()
-        best = None
-        for p in self._raw:
-            if str(p.get("channelId")) != str(epg_id):
-                continue
-            start = p.get("diffusionDate", 0)
-            dur = p.get("duration", 0)
-            if start <= now <= start + dur:
-                best = p
-                break
-        if not best:
-            return None
-        covers = best.get("covers") or []
-        img = covers[0]["url"] if covers and covers[0].get("url") else None
-        return {
-            "title": best.get("title"),
-            "synopsis": best.get("synopsis"),
-            "image": img,
-            "duration": best.get("duration"),
-            "start": best.get("diffusionDate"),
-            "genre": best.get("genre"),
-        }
+        for program in self._grid.get(epg_id, ()):
+            elapsed = now - (program.get("diffusionDate") or 0)
+            if 0 <= elapsed < (program.get("duration") or 0):
+                images = (cover.get("url") for cover in program.get("covers") or ())
+                return {
+                    "title": program.get("title"),
+                    "image": next(filter(None, images), None),
+                }
+        return None

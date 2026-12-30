@@ -1,7 +1,6 @@
-"""Entité media_player pour Orange Livebox TV UHD."""
+"""Décodeur vu comme un lecteur multimédia."""
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from homeassistant.components.media_player import (
@@ -11,32 +10,30 @@ from homeassistant.components.media_player import (
     MediaPlayerState,
     MediaType,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DEFAULT_NAME, DOMAIN
-from .coordinator import LiveboxCoordinator, LiveboxData
+from .const import DOMAIN
+from .coordinator import LiveboxConfigEntry, LiveboxCoordinator, LiveboxData
+from .entity import LiveboxEntity, command_errors
 
-_LOGGER = logging.getLogger(__name__)
+PARALLEL_UPDATES = 1
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: LiveboxConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    coordinator: LiveboxCoordinator = entry.runtime_data
-    async_add_entities([LiveboxMediaPlayer(coordinator)])
+    """Crée le lecteur."""
+    async_add_entities([LiveboxMediaPlayer(entry.runtime_data)])
 
 
-class LiveboxMediaPlayer(CoordinatorEntity[LiveboxCoordinator], MediaPlayerEntity):
-    """Le décodeur en tant que media_player."""
+class LiveboxMediaPlayer(LiveboxEntity, MediaPlayerEntity):
+    """État, chaînes et son du décodeur."""
 
-    _attr_has_entity_name = True
-    _attr_name = None  # nom = nom du device
+    _attr_name = None  # l'entité porte le nom de l'appareil
     _attr_device_class = MediaPlayerDeviceClass.TV
     _attr_supported_features = (
         MediaPlayerEntityFeature.TURN_ON
@@ -53,32 +50,15 @@ class LiveboxMediaPlayer(CoordinatorEntity[LiveboxCoordinator], MediaPlayerEntit
 
     def __init__(self, coordinator: LiveboxCoordinator) -> None:
         super().__init__(coordinator)
-        self._attr_unique_id = coordinator.entry.unique_id or coordinator.host
+        self._attr_unique_id = coordinator.unique_id
 
     @property
     def _data(self) -> LiveboxData:
         return self.coordinator.data
 
     @property
-    def device_info(self) -> DeviceInfo:
-        d = self._data
-        return DeviceInfo(
-            identifiers={(DOMAIN, self.coordinator.entry.unique_id or self.coordinator.host)},
-            name=d.friendly_name or self.coordinator.entry.title or DEFAULT_NAME,
-            manufacturer="Orange / SoftAtHome",
-            model="Décodeur TV UHD",
-            connections={("mac", d.mac_address)} if d.mac_address else set(),
-        )
-
-    @property
-    def available(self) -> bool:
-        return self._data.available
-
-    @property
     def state(self) -> MediaPlayerState | None:
         d = self._data
-        if not d.available:
-            return MediaPlayerState.OFF
         if not d.powered:
             return MediaPlayerState.OFF
         # transport UPnP si dispo, sinon état média de l'API
@@ -141,57 +121,59 @@ class LiveboxMediaPlayer(CoordinatorEntity[LiveboxCoordinator], MediaPlayerEntit
         }
         return {k: v for k, v in attrs.items() if v is not None}
 
-    # ── commandes (API :8080) ──
     async def async_turn_on(self) -> None:
-        if not self._data.powered:
-            await self.coordinator.api.async_press_key("POWER")
-            await self.coordinator.async_request_refresh()
+        """Allume le décodeur."""
+        await self._async_set_power(True)
 
     async def async_turn_off(self) -> None:
-        if self._data.powered:
-            await self.coordinator.api.async_press_key("POWER")
-            await self.coordinator.async_request_refresh()
+        """Met le décodeur en veille."""
+        await self._async_set_power(False)
 
     async def async_media_next_track(self) -> None:
-        await self.coordinator.api.async_press_key("CH+")
-        await self.coordinator.async_request_refresh()
+        """Chaîne suivante."""
+        await self._async_press("CH+")
 
     async def async_media_previous_track(self) -> None:
-        await self.coordinator.api.async_press_key("CH-")
-        await self.coordinator.async_request_refresh()
+        """Chaîne précédente."""
+        await self._async_press("CH-")
 
     async def async_media_play(self) -> None:
-        await self.coordinator.api.async_press_key("PLAY/PAUSE")
+        """Bascule lecture / pause : le décodeur n'a qu'une touche."""
+        await self._async_press("PLAY/PAUSE")
 
     async def async_media_pause(self) -> None:
-        await self.coordinator.api.async_press_key("PLAY/PAUSE")
+        """Bascule lecture / pause : le décodeur n'a qu'une touche."""
+        await self._async_press("PLAY/PAUSE")
 
     async def async_volume_up(self) -> None:
-        await self.coordinator.api.async_press_key("VOL+")
-        await self.coordinator.async_request_refresh()
+        """Monte le son d'un cran."""
+        await self._async_press("VOL+")
 
     async def async_volume_down(self) -> None:
-        await self.coordinator.api.async_press_key("VOL-")
-        await self.coordinator.async_request_refresh()
+        """Baisse le son d'un cran."""
+        await self._async_press("VOL-")
 
     async def async_set_volume_level(self, volume: float) -> None:
-        # volume réel via UPnP RenderingControl (0..100)
-        if self.coordinator.upnp is not None:
+        """Règle le volume."""
+        with command_errors():
             await self.coordinator.upnp.async_set_volume(round(volume * 100))
-            await self.coordinator.async_request_refresh()
+        await self.coordinator.async_request_refresh()
 
     async def async_mute_volume(self, mute: bool) -> None:
-        # mute réel via UPnP si dispo, sinon touche télécommande
-        if self.coordinator.upnp is not None:
+        """Coupe ou rétablit le son."""
+        with command_errors():
             await self.coordinator.upnp.async_set_mute(mute)
-        else:
-            await self.coordinator.api.async_press_key("MUTE")
         await self.coordinator.async_request_refresh()
 
     async def async_select_source(self, source: str) -> None:
+        """Affiche une chaîne."""
         epg_id = self.coordinator.epg.epg_id_from_name(source)
         if epg_id is None:
-            _LOGGER.warning("Chaîne inconnue: %s", source)
-            return
-        await self.coordinator.api.async_set_channel_by_epg_id(epg_id)
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_channel",
+                translation_placeholders={"channel": source},
+            )
+        with command_errors():
+            await self.coordinator.api.async_tune(epg_id)
         await self.coordinator.async_request_refresh()

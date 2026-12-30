@@ -1,14 +1,21 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
-        "title": "Orange Livebox TV UHD",
+        "title": "Livebox TV NG",
         "description": "Ajout manuel d'un décodeur Orange par son adresse IP.",
         "data": {
           "host": "Adresse IP du décodeur",
-          "port": "Port (API remoteControl)",
-          "name": "Nom (optionnel)",
-          "country": "Pays"
+          "port": "Port de l'API locale",
+          "name": "Nom (facultatif)"
+        }
+      },
+      "reconfigure": {
+        "title": "Changer l'adresse du décodeur",
+        "data": {
+          "host": "Adresse IP du décodeur",
+          "port": "Port de l'API locale"
         }
       },
       "discovery_confirm": {
@@ -17,12 +24,32 @@
       }
     },
     "error": {
-      "cannot_connect": "Impossible de joindre le décodeur. Vérifiez qu'il est allumé et sur le réseau."
+      "cannot_connect": "Impossible de joindre le décodeur. Vérifiez qu'il est branché et connecté au réseau."
     },
     "abort": {
       "already_configured": "Ce décodeur est déjà configuré.",
-      "cannot_connect": "Impossible de joindre le décodeur."
+      "already_in_progress": "L'ajout de ce décodeur est déjà en cours.",
+      "cannot_connect": "Impossible de joindre le décodeur. Vérifiez qu'il est branché et connecté au réseau.",
+      "reconfigure_successful": "L'adresse du décodeur a été mise à jour.",
+      "wrong_device": "Cette adresse est celle d'un autre décodeur."
+    }
+  },
+  "entity": {
+    "remote": {
+      "remote": {
+        "name": "Télécommande"
+      }
+    }
+  },
+  "exceptions": {
+    "command_failed": {
+      "message": "Le décodeur n'a pas exécuté la commande : {error}"
     },
-    "flow_title": "{name}"
+    "unknown_key": {
+      "message": "Touche inconnue : {keys}. Touches disponibles : {available}"
+    },
+    "unknown_channel": {
+      "message": "Chaîne inconnue : {channel}"
+    }
   }
 }
