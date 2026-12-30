@@ -129,6 +129,19 @@ actions:
 - L'API `remoteControl` n'expose pas de réglage de volume fin : le volume/mute « réels »
   passent par l'UPnP, le step volume passe par les touches télécommande.
 
+## 🔄 Passer de la 0.1.0 à la 1.0.0
+
+Les décodeurs déjà ajoutés, leurs entités et leurs identifiants sont conservés. À vérifier dans vos
+automatisations :
+
+- **Noms de chaînes** : ce sont désormais ceux de l'annuaire d'Orange, et certains changent
+  (`C+ FOOT` devient `CANAL+FOOT`, `SYFY` devient `SCIFI`). La casse ne compte pas.
+- **Touches** : seuls les noms listés plus haut sont acceptés. Les alias non documentés, comme
+  `CHANNEL_UP`, `DPAD_UP` ou `MEDIA_REWIND`, sont retirés.
+- **Erreurs** : une commande refusée ou une chaîne inconnue fait échouer l'action, au lieu d'être
+  ignorée. Ajoutez `continue_on_error: true` si la suite doit s'exécuter quand même.
+- **Pays** : ce réglage est retiré, seule la France est prise en charge.
+
 ## 📝 Licence
 
 MIT — voir [LICENSE](LICENSE).
